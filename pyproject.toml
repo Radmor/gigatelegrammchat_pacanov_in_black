@@ -5,8 +5,8 @@ description = "Telegram assistant with OpenRouter and GigaChat backends"
 readme = "README.md"
 authors = [
     { name = "Егорий", email = "egoriylm@gmail.com" },
-    { name = "Эллей", email = "name@gmail.com" },
-    { name = "Радимир", email = "name@gmail.com" },
+    { name = "Эллей", email = "ok@gmail.com" },
+    { name = "Радимир", email = "ok@gmail.com" },
     { name = "Данил", email = "name@gmail.com" }
 ]
 requires-python = ">=3.14"

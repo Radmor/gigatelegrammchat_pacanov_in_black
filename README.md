@@ -1,15 +1,13 @@
 # Персональный ИИ-ассистент в Telegram
 
-Telegram-бот для кейса 1 «Персональный ИИ-ассистент» конкурса по разработке ИИ-агентов. Бот отвечает по-русски на текст и голосовые сообщения. Голосовое сообщение сначала распознаётся, затем бот присылает расшифровку и ответ. Для обоих запросов используется один выбранный бэкенд. В запрос к чат-модели также передаются текущая дата и время по Якутску.
+Telegram-бот для кейса 1 «Персональный ИИ-ассистент» конкурса по разработке ИИ-агентов. Бот отвечает по-русски на текстовые и голосовые сообщения. Для голосового он сначала присылает расшифровку, затем ответ модели.
 
 Сдача проекта — 4 декабря 2026 года в 12:00, онлайн-защита в 16:00 по Якутску.
 
-## Запуск в Docker
+## Локальный запуск
 
-Понадобятся Git, Docker и Docker Compose. [Установка Docker Compose](https://docs.docker.com/compose/install/).
-
-1. Отправьте `/newbot` в Telegram, задайте имя и username с окончанием `bot`, затем скопируйте токен. [@BotFather](https://t.me/BotFather).
-2. Клонируйте репозиторий и создайте `.env`.
+1. Создайте бота командой `/newbot` и скопируйте токен. [@BotFather](https://t.me/BotFather).
+2. Клонируйте репозиторий и скопируйте шаблон настроек.
 
    ```sh
    git clone https://github.com/elieercap/gigatelegrammchat_pacanov_in_black.git
@@ -17,142 +15,147 @@ Telegram-бот для кейса 1 «Персональный ИИ-ассист
    cp .env.example .env
    ```
 
-   В Windows PowerShell для копирования можно использовать `Copy-Item .env.example .env`.
-3. Запишите токен в `BOT_TOKEN` и добавьте ключ выбранного бэкенда.
-4. Соберите образ и запустите бота в фоне.
+   В Windows PowerShell используйте `Copy-Item .env.example .env`.
+3. Укажите токен в `BOT_TOKEN` и заполните ключ выбранного бэкенда в `.env`.
 
-   ```sh
-   docker compose up -d --build
-   ```
+### Через Docker
 
-В Telegram отправьте `/start`, затем текст или голосовое сообщение. Справка доступна по `/help`. Бот получает обновления через polling и работает без публикации входящих портов. Для локального запуска при работающем сервере используйте отдельный тестовый токен.
-
-| Действие | Команда из корня проекта |
-| --- | --- |
-| Состояние контейнера | `docker compose ps -a` |
-| Логи | `docker compose logs -f gigabot` |
-| Применить изменения в `.env` | `docker compose up -d --force-recreate` |
-| Остановить бота | `docker compose stop gigabot` |
-
-### Локальная разработка с uv
-
-Для запуска напрямую используйте тот же `.env`. Версия Python 3.14 указана в `.python-version`. [Установка uv](https://docs.astral.sh/uv/getting-started/installation/).
+Установите Docker с плагином Compose и запустите бота из корня проекта. [Установка Docker Compose](https://docs.docker.com/compose/install/).
 
 ```sh
-uv sync --locked
+docker compose up -d --build
+```
+
+| Действие | Команда |
+| --- | --- |
+| Состояние | `docker compose ps -a` |
+| Логи | `docker compose logs -f gigabot` |
+| Применить изменения в `.env` | `docker compose up -d --force-recreate` |
+| Остановить | `docker compose stop gigabot` |
+
+### Через uv run
+
+Установите `uv` и выполните команду из корня проекта. Версия Python 3.14 задана в `.python-version`, зависимости зафиксированы в `uv.lock`. [Установка uv](https://docs.astral.sh/uv/getting-started/installation/).
+
+```sh
 uv run --locked gigatelegrammchat-pacanov-in-black
 ```
 
+Бот работает в текущем терминале. Для остановки нажмите **Ctrl+C**.
+
+При любом способе запуска отправьте боту `/start`, текстовый вопрос или голосовое сообщение. Команда `/help` покажет справку. Для параллельных запусков используйте разные токены Telegram.
+
 ## Выбор бэкенда
 
-Оба бэкенда используют клиент `AsyncOpenAI`. При запуске бот читает `LLM_PROVIDER` из окружения или `.env`. Значение по умолчанию — `openrouter`. Compose передаёт настройки из `.env` контейнеру при запуске.
+Оба бэкенда используют `AsyncOpenAI` для текстовых запросов и распознавания речи. Бэкенд выбирается переменной `LLM_PROVIDER` в `.env` или в окружении.
 
 | `LLM_PROVIDER` | Ключ | Чат-модель по умолчанию | Распознавание речи |
 | --- | --- | --- | --- |
-| `openrouter` | `OPENROUTER_API_KEY` | `google/gemini-2.5-flash-lite` | `openai/gpt-transcribe` |
+| `openrouter` (по умолчанию) | `OPENROUTER_API_KEY` | `google/gemini-2.5-flash-lite` | `openai/gpt-transcribe` |
 | `gigachat` | `TEAM_KEY` | `ai-sage/GigaChat3-10B-A1.8B` | `GigaChat/GigaASR` |
 
-Для OpenRouter создайте API-ключ. Чат-модель и модель распознавания можно поменять через `OPENROUTER_MODEL` и `OPENROUTER_TRANSCRIPTION_MODEL`. Выбирайте модель распознавания с поддержкой OGG, формата голосовых сообщений Telegram. [Создание API-ключа](https://openrouter.ai/settings/keys), [каталог чат-моделей](https://openrouter.ai/models), [модели распознавания](https://openrouter.ai/collections/speech-to-text-models).
+В OpenRouter модели можно поменять через `OPENROUTER_MODEL` и `OPENROUTER_TRANSCRIPTION_MODEL`. Для голосовых сообщений Telegram выбирайте модель распознавания с поддержкой OGG. [Ключи OpenRouter](https://openrouter.ai/settings/keys), [каталог моделей](https://openrouter.ai/models), [модели распознавания](https://openrouter.ai/collections/speech-to-text-models).
 
-Для бэкенда Сбера укажите `LLM_PROVIDER=gigachat` и добавьте `TEAM_KEY` с ключом команды конкурса в свой `.env`. Запросы идут на `https://contest.ctai.dev/v1`. Чат-модель можно изменить через `GIGACHAT_MODEL`. Для существующих конфигураций также читается `MODEL`, если `GIGACHAT_MODEL` не задана.
+Бэкенд Сбера использует API конкурса `https://contest.ctai.dev/v1`. Добавьте ключ команды в локальный или серверный `.env` и задайте `LLM_PROVIDER=gigachat`. Чат-модель можно изменить через `GIGACHAT_MODEL`. Существующий `MODEL` читается, если `GIGACHAT_MODEL` не задана.
 
-Храните `.env` локально или на сервере. Он исключён из Git и из контекста сборки образа. При утечке токена Telegram перевыпустите его командой `/revoke` в @BotFather.
-
-### Проверка API конкурса
+## Проверка API конкурса
 
 Добавьте ключ команды в `TEAM_KEY` в своём `.env`. Скрипт проверяет квоту, список моделей, чат, вызов инструментов, синтез и распознавание речи.
+
+### Через uv run
+
+```sh
+uv run --locked python -m gigatelegrammchat_pacanov_in_black.check_api
+```
+
+Синтезированный `speech.wav` сохраняется в текущем каталоге.
+
+### Через Docker
 
 ```sh
 docker compose run --rm --build gigabot python -m gigatelegrammchat_pacanov_in_black.check_api
 ```
 
-Синтезированный `speech.wav` создаётся внутри временного контейнера. Чтобы сохранить его на компьютере, запустите проверку через `uv run --locked python -m gigatelegrammchat_pacanov_in_black.check_api`.
+Файл `speech.wav` создаётся внутри временного контейнера.
 
 ## Структура проекта
 
 | Путь | Назначение |
 | --- | --- |
-| `src/gigatelegrammchat_pacanov_in_black/bot.py` | Команды и обработчики сообщений Telegram |
-| `src/gigatelegrammchat_pacanov_in_black/backends.py` | Настройки бэкендов, запросы к чат-модели и распознавание речи |
+| `src/gigatelegrammchat_pacanov_in_black/bot.py` | Команды и обработчики Telegram |
+| `src/gigatelegrammchat_pacanov_in_black/backends.py` | Чат и распознавание речи через выбранный бэкенд |
 | `src/gigatelegrammchat_pacanov_in_black/check_api.py` | Проверка API конкурса |
-| `pyproject.toml`, `uv.lock` | Точка входа и зафиксированные зависимости |
+| `pyproject.toml`, `uv.lock` | Команда запуска и зависимости |
+| `Dockerfile`, `compose.yaml`, `compose.override.yaml` | Сборка образа на Python 3.14 Alpine и запуск контейнера |
 | `.env.example` | Шаблон локальной конфигурации |
-| `Dockerfile` | Сборка образа Python 3.14 на Alpine с зависимостями из `uv.lock` |
-| `compose.yaml` | Запуск готового образа `gigabot` с настройками из `.env` |
-| `compose.override.yaml` | Локальная сборка образа для `docker compose up -d --build` |
-| `.github/workflows/deploy.yml` | Деплой через GitHub Actions |
+| `.github/workflows/deploy.yml` | Проверки, публикация образа и деплой в GitHub Actions |
 
-## Развёртывание на сервере
+## План работ по ТЗ
 
-| Окружение GitHub | Ветка | Каталог на сервере | Запуск деплоя |
-| --- | --- | --- | --- |
-| `development` | `dev` | `$HOME/gigabot-dev` | После push и успешной проверки |
-| `production` | `main` | `$HOME/gigabot` | Вручную через Actions |
+- [x] Каркас бота. Текстовые и голосовые сообщения обрабатываются через выбранный бэкенд. Команды `/start` и `/help` готовы.
+- [ ] Цикл агента. Модель выбирает инструмент, код его выполняет, модель формирует ответ. Ограничение — пять шагов.
+- [ ] Списки `ShoppingList` и `TodoList` в SQLite. Добавление, удаление, отметка о выполнении и просмотр.
+- [ ] Чтение рабочего и семейного календарей на сегодня, завтра и неделю.
+- [ ] Создание, перенос и отмена событий с подтверждением кнопками.
+- [ ] Объединение событий двух календарей в коде, сортировка по времени и пометки `[Работа]` и `[Семья]`.
+- [ ] Чтение непрочитанных писем Gmail или Яндекс Почты через IMAP. Модели передаются только отправитель, тема, дата и сниппет.
+- [ ] Будильник `set_alarm` и напоминания за 30 минут до события через APScheduler, без повторной отправки.
+- [ ] Команды `/today`, `/mail`, `/week`, `/shop`, `/todo`, `/alarms` и утренняя сводка.
+- [ ] Запуск бота на сервере для круглосуточной работы.
+- [ ] Подготовка ссылки и доступа для жюри. Дополнение описания архитектуры и данных после подключения инструментов.
 
-### Подготовка серверов
+### Требования к реализации
 
-Для каждого окружения нужен SSH-пользователь с доступом к Docker Engine и плагину Compose. Проверьте под ним команды `docker compose version` и `docker info`. Серверу нужен исходящий доступ к `ghcr.io`, Telegram и API выбранного бэкенда. Используйте отдельный токен Telegram для каждого окружения, в том числе при размещении на одном сервере. [Установка Docker Engine на Ubuntu](https://docs.docker.com/engine/install/ubuntu/).
+- Передавайте модели текущую дату, день недели и время в часовом поясе `Asia/Yakutsk`.
+- Для инструментов используйте перечисления для фиксированных периодов. Например, `period` принимает `today`, `tomorrow` или `week`.
+- Календари и почту для демонстрации храните в отдельном тестовом аккаунте.
 
-Создайте каталог нужного окружения и заполните его `.env` по шаблону `.env.example`. Укажите `BOT_TOKEN` и ключ выбранного бэкенда. Ограничьте доступ к файлу командой `chmod 600 .env` из этого каталога. Если прежний production работал под пользователем `bot`, выберите его для каталога `/home/bot/gigabot` и используйте имеющийся `.env`. Для ключа команды конкурса укажите `LLM_PROVIDER=gigachat`, чтобы сохранить бэкенд Сбера.
+## Работа в команде
 
-Если прежняя служба systemd `gigabot` ещё работает, остановите её перед первым запуском production-контейнера с тем же токеном.
+Владелец репозитория приглашает участников через **Settings → Collaborators → Add people**. После принятия приглашения участник получает доступ к работе с репозиторием.
 
-```sh
-sudo systemctl disable --now gigabot.service
-```
+Подтяните изменения через `git pull` и проверьте правки на своём тестовом боте. Добавьте изменённые файлы через `git add`, создайте коммит через `git commit` и отправьте его через `git push`. Если вашу ветку успели обновить, подтяните новые коммиты перед повторной отправкой.
 
-### Development и выпуск в production
+Участники используют свои токены Telegram. Ключ команды GigaChat и его квота общие.
 
-Workflow **Проверка и деплой** проверяет код и сборку образа в pull request и при push в `main`. Push в `dev` после проверки также публикует образ для `linux/amd64` и `linux/arm64` в `ghcr.io/elieercap/gigatelegrammchat_pacanov_in_black` и разворачивает его в `development`. После успешного запуска workflow сохраняет ссылку на образ с SHA-256 в артефакте `dev-release`.
+Результаты проверок видны во вкладке **Actions**. Проверки включают Ruff, сборку образа, компиляцию и импорт бота. Тесты запускаются, если в проекте есть папка `tests`. Для поиска причины ошибки откройте упавший шаг workflow.
 
-Проверьте текст и голосовые сообщения в dev-боте. Затем откройте **Actions → Проверка и деплой → Run workflow**, выберите ветку `main` и запустите workflow. Production загрузит тот же образ из последнего успешного деплоя в `development` и запустит его с `compose.yaml` из `main`. Чтобы выпустить другую проверенную версию, укажите в `dev_run_id` ID нужного успешного запуска ветки `dev` из URL вида `…/actions/runs/123456789`. Такой запуск можно выбрать, пока доступен его артефакт.
+## Инструкция для жюри
 
-На сервер передаётся файл `compose.yaml` и создаётся `.env.image` со ссылкой на образ. Настройки бота читаются из серверного `.env`. Для загрузки закрытого пакета используется временный токен GitHub Actions. Если пакет создан отдельно, предоставьте репозиторию доступ к нему в настройках пакета. [Документация GitHub Container Registry](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry).
+В Telegram отправьте `/start`, затем текстовый вопрос и короткое голосовое сообщение. Бот должен ответить на вопрос, а для голосового прислать расшифровку и ответ. Команда `/help` выводит список доступных действий.
 
-### Управление контейнером
+Перед сдачей добавьте ссылку на бота, порядок входа в демо-роль и контакт для выдачи доступа.
 
-После первого успешного деплоя выполняйте команды из каталога нужного окружения.
+## Архитектура и данные, передаваемые модели
 
-| Действие | Команда |
-| --- | --- |
-| Состояние | `docker compose --env-file .env --env-file .env.image -f compose.yaml ps -a` |
-| Логи | `docker compose --env-file .env --env-file .env.image -f compose.yaml logs -f gigabot` |
-| Применить изменения в `.env` | `docker compose --env-file .env --env-file .env.image -f compose.yaml up -d --no-build --force-recreate` |
-| Остановка | `docker compose --env-file .env --env-file .env.image -f compose.yaml stop gigabot` |
+Telegram передаёт сообщения обработчикам aiogram. Текст и системный промпт с датой, днём недели и временем по Якутску отправляются в выбранную чат-модель. Голосовой файл в формате OGG отправляется на распознавание тому же провайдеру. Полученная расшифровка передаётся чат-модели и показывается пользователю.
 
-## Секреты GitHub Actions
+После подключения инструментов дополните этот раздел источниками данных и перечнем полей, которые получает модель.
 
-Откройте **Settings → Environments** и создайте `development` и `production`. В каждом окружении добавьте три секрета через **Environment secrets → Add secret** и переменную через **Environment variables → Add variable**. В **Deployment branches and tags** разрешите только `dev` для `development` и только `main` для `production`. [Документация GitHub Environments](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments).
+## Секреты и безопасность
+
+Файл `.env` хранится локально или на сервере приложения и исключён из Git и контекста сборки образа. Перед коммитом проверьте `git status`. При утечке токена Telegram перевыпустите его командой `/revoke` в @BotFather.
+
+### Секреты GitHub Actions
+
+Для SSH-деплоя добавьте секреты через **Settings → Environments → нужное окружение → Environment secrets**. Имя SSH-пользователя добавьте в **Environment variables**. [Документация GitHub Environments](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments).
 
 | Настройка | Тип | Значение |
 | --- | --- | --- |
-| `DEPLOY_HOST` | Environment secret | IP-адрес или DNS-имя сервера для SSH на порту 22 |
-| `DEPLOY_SSH_KEY` | Environment secret | Полное содержимое приватного SSH-ключа окружения |
-| `DEPLOY_KNOWN_HOSTS` | Environment secret | Проверенная строка `known_hosts` для сервера окружения |
-| `DEPLOY_USER` | Environment variable | Имя пользователя на сервере, например `bot` |
+| `DEPLOY_HOST` | Секрет | IP-адрес или DNS-имя сервера для SSH на порту 22 |
+| `DEPLOY_SSH_KEY` | Секрет | Полное содержимое приватного SSH-ключа |
+| `DEPLOY_KNOWN_HOSTS` | Секрет | Проверенная строка `known_hosts` для сервера |
+| `DEPLOY_USER` | Переменная | SSH-пользователь с доступом к Docker и Compose |
 
-Если секреты production сейчас заданы на уровне репозитория, добавьте их исходные значения в окружение `production`, затем удалите копии уровня репозитория. Для `development` используйте свои учётные данные.
-
-Для нового окружения создайте отдельный SSH-ключ без парольной фразы. В примере создаётся ключ для `development`.
+Если ключ для деплоя ещё не создан, сгенерируйте пару на рабочем компьютере.
 
 ```sh
 mkdir -p ~/.ssh
-ssh-keygen -t ed25519 -f ~/.ssh/gigabot_dev_actions -C gigabot-dev-actions -N ''
+ssh-keygen -t ed25519 -f ~/.ssh/gigabot_actions -C gigabot-actions -N ''
 ```
 
-На сервере добавьте содержимое публичного файла `~/.ssh/gigabot_dev_actions.pub` в `~/.ssh/authorized_keys` пользователя из `DEPLOY_USER`. Параметр `restrict` отключает перенаправление и выделение терминала. Для каталога `~/.ssh` используйте права `700`, для `authorized_keys` — `600`.
+Добавьте публичную часть `~/.ssh/gigabot_actions.pub` в `~/.ssh/authorized_keys` пользователя `DEPLOY_USER`. Приватную часть `~/.ssh/gigabot_actions` сохраните как `DEPLOY_SSH_KEY`. Если у прежнего ключа в `authorized_keys` задана фиксированная команда через `command=`, используйте ключ, которому разрешён запуск Bash через SSH.
 
-```text
-restrict ssh-ed25519 AAAA... gigabot-dev-actions
-```
+Для `DEPLOY_KNOWN_HOSTS` возьмите публичный ключ сервера через доверенную консоль, например из `/etc/ssh/ssh_host_ed25519_key.pub`. Запись должна иметь вид `HOST ssh-ed25519 ПУБЛИЧНЫЙ_КЛЮЧ_СЕРВЕРА`, где `HOST` совпадает с `DEPLOY_HOST`.
 
-Если прежний ключ был привязан к команде через `command="…"`, обновите его строку перед миграцией. Workflow передаёт сценарий обновления по SSH и запускает Bash от имени `DEPLOY_USER`.
-
-Для `DEPLOY_KNOWN_HOSTS` возьмите публичный ключ самого сервера через доверенную консоль, например из `/etc/ssh/ssh_host_ed25519_key.pub`. Сохраните строку вида `HOST ssh-ed25519 ПУБЛИЧНЫЙ_КЛЮЧ_СЕРВЕРА`, где `HOST` совпадает с `DEPLOY_HOST`. Токены Telegram и ключи API храните в `.env` соответствующего окружения.
-
-После настройки окружений опубликуйте workflow в обеих ветках. Push в `main` включит ручной запуск production, следующий push в `dev` запустит первый dev-деплой.
-
-```sh
-git push origin main
-git push -u origin dev
-```
+Токен Telegram и ключ бэкенда задаются в серверном `.env`. Из его каталога можно проверить контейнер командой `docker compose --env-file .env --env-file .env.image -f compose.yaml ps -a` после первого успешного деплоя.

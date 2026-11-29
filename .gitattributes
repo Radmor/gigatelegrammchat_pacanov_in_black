@@ -1,3 +1,0 @@
-# Скрипты для Linux-сервера всегда с LF, иначе bash на сервере падает
-*.sh text eol=lf
-*.service text eol=lf

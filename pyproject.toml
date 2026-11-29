@@ -1,0 +1,26 @@
+[project]
+name = "gigatelegrammchat-pacanov-in-black"
+version = "0.1.0"
+description = "Telegram assistant with OpenRouter and GigaChat backends"
+readme = "README.md"
+authors = [
+    { name = "Егорий", email = "egoriylm@gmail.com" },
+    { name = "Эллей", email = "name@gmail.com" },
+    { name = "Радимир", email = "name@gmail.com" },
+    { name = "Данил", email = "name@gmail.com" }
+]
+requires-python = ">=3.14"
+dependencies = [
+    "aiogram>=3.34.0",
+    "httpx>=0.29.0",
+    "openai>=3.60.0",
+    "python-dotenv>=1.2.4",
+    "tzdata>=2026.6",
+]
+
+[project.scripts]
+gigatelegrammchat-pacanov-in-black = "gigatelegrammchat_pacanov_in_black:main"
+
+[build-system]
+requires = ["uv_build>=0.13.5,<0.14.0"]
+build-backend = "uv_build"

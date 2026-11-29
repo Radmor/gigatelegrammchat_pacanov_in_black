@@ -18,6 +18,8 @@
 | `check_api.py` | Проверка API конкурса: квота, модели, чат, вызов инструментов, синтез и распознавание речи |
 | `requirements.txt` | Зависимости Python |
 | `.env.example` | Шаблон файла с ключами (сам `.env` в репозиторий не попадает) |
+| `deploy/gigabot.service` | Служба systemd для запуска бота на сервере |
+| `deploy/update.sh` | Обновление бота на сервере до версии из GitHub |
 
 ---
 
@@ -25,7 +27,7 @@
 
 | Программа | Для чего | Где взять |
 |---|---|---|
-| **Python 3.12** | язык проекта | python.org → Downloads. В Windows при установке поставьте галочку **«Add python.exe to PATH»** |
+| **Python 3.13 или новее** (у нас 3.14) | язык проекта | python.org → Downloads. В Windows при установке поставьте галочку **«Add python.exe to PATH»**. На Python 3.11 свежая aiogram падает с ошибкой `unhashable type: 'FailFast'` |
 | **VS Code** + расширение Python | редактор | code.visualstudio.com |
 | **Git** | работа с репозиторием | git-scm.com |
 | **Telegram** | создание и проверка бота | телефон или компьютер |
@@ -183,6 +185,78 @@ python bot.py
 
 - Добавить участников: **Settings → Collaborators → Add people** на странице репозитория.
 - Перед началом работы: `git pull`. После: `git add .`, `git commit -m "что сделано"`, `git push`.
+
+---
+
+## 8. Развёртывание на сервере (Ubuntu 24.04)
+
+Сервер должен находиться за пределами РФ: из России `api.telegram.org` недоступен без прокси. Проверка доступа (любой HTTP-код означает, что всё в порядке, таймаут — что доступа нет):
+
+```bash
+curl -sS -m 10 -o /dev/null -w "%{http_code}\n" https://api.telegram.org
+curl -sS -m 10 -o /dev/null -w "%{http_code}\n" https://contest.ctai.dev/v1/models
+```
+
+### Первая установка (один раз)
+
+Под `root`:
+
+```bash
+apt update && apt install -y git curl nano
+timedatectl set-timezone Asia/Yakutsk
+adduser --disabled-password --gecos "" bot
+sudo -iu bot
+```
+
+Под пользователем `bot` (приглашение сменится на `bot@...`):
+
+```bash
+curl -LsSf https://astral.sh/uv/install.sh | sh
+export PATH="$HOME/.local/bin:$PATH"
+git clone https://github.com/elieercap/gigatelegrammchat_pacanov_in_black.git gigabot
+cd gigabot
+uv venv --python 3.14
+uv pip install -r requirements.txt
+nano .env          # вписать TEAM_KEY, BOT_TOKEN, MODEL; сохранить Ctrl+O, Enter, выйти Ctrl+X
+chmod 600 .env
+.venv/bin/python bot.py   # пробный запуск; проверить бота в Telegram, остановить Ctrl+C
+exit
+```
+
+Снова под `root` — запуск как службы (автозапуск и перезапуск при сбоях):
+
+```bash
+cp /home/bot/gigabot/deploy/gigabot.service /etc/systemd/system/
+systemctl daemon-reload
+systemctl enable --now gigabot
+systemctl status gigabot
+```
+
+### Управление ботом
+
+| Что | Команда (под root) |
+|---|---|
+| Состояние | `systemctl status gigabot` |
+| Логи в реальном времени | `journalctl -u gigabot -f` (выход Ctrl+C) |
+| Перезапуск | `systemctl restart gigabot` |
+| Остановка | `systemctl stop gigabot` |
+| Изменить ключи | `nano /home/bot/gigabot/.env`, затем `systemctl restart gigabot` |
+
+### Как выкатывать обновления
+
+На сервере код не правим и не коммитим. Порядок такой:
+
+1. Меняем код у себя на компьютере и проверяем локально.
+2. Отправляем на GitHub: `git add .`, `git commit -m "что сделано"`, `git push`.
+3. Обновляем сервер одной командой с компьютера:
+
+```
+ssh root@IP_СЕРВЕРА "bash /home/bot/gigabot/deploy/update.sh"
+```
+
+Скрипт `deploy/update.sh` скачивает изменения (`git pull`), ставит новые зависимости, перезапускает бота и показывает его состояние.
+
+> Один токен бота может опрашивать Telegram только из одного места. Пока бот работает на сервере, для локальной разработки создайте в @BotFather второго, тестового бота и укажите его токен в локальном `.env`. Иначе получите `TelegramConflictError`.
 
 ---
 

@@ -1,0 +1,15 @@
+[Unit]
+Description=GigaChat Telegram assistant bot
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=bot
+WorkingDirectory=/home/bot/gigabot
+ExecStart=/home/bot/gigabot/.venv/bin/python bot.py
+Restart=always
+RestartSec=5
+Environment=PYTHONUNBUFFERED=1
+
+[Install]
+WantedBy=multi-user.target

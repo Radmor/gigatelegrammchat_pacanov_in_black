@@ -1,0 +1,69 @@
+name: Проверка и деплой
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:   # ручной запуск: вкладка Actions → «Проверка и деплой» → Run workflow
+
+jobs:
+  check:
+    name: Проверка кода
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+          cache: pip
+
+      - name: Установка зависимостей
+        run: pip install -r requirements.txt ruff
+
+      - name: Поиск ошибок (ruff)
+        run: ruff check --select E9,F63,F7,F82 --output-format=github .
+
+      - name: Компиляция всех файлов
+        run: python -m compileall -q .
+
+      - name: Импорт бота без запуска
+        env:
+          TEAM_KEY: dummy
+          BOT_TOKEN: "123456:dummy"
+        run: python -c "import bot; print('bot.py импортируется без ошибок')"
+
+      - name: Тесты (если есть папка tests)
+        run: |
+          if [ -d tests ]; then
+            pip install pytest pytest-asyncio
+            pytest -q
+          else
+            echo "Папки tests пока нет, пропускаю"
+          fi
+
+  deploy:
+    name: Деплой на сервер
+    needs: check
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: deploy
+      cancel-in-progress: false
+    steps:
+      - name: Обновить бота на сервере и проверить запуск
+        env:
+          SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          HOST: ${{ secrets.DEPLOY_HOST }}
+          KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          if [ -z "$SSH_KEY" ] || [ -z "$HOST" ] || [ -z "$KNOWN_HOSTS" ]; then
+            echo "::warning::Секреты DEPLOY_SSH_KEY, DEPLOY_HOST или DEPLOY_KNOWN_HOSTS не заданы, деплой пропущен"
+            exit 0
+          fi
+          mkdir -p ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          # На сервере этот ключ может только запустить deploy/update.sh (command= в authorized_keys)
+          ssh -T -o BatchMode=yes -i ~/.ssh/deploy_key root@"$HOST"

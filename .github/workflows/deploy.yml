@@ -262,8 +262,8 @@ jobs:
           )
           remote_script="cd \"\$HOME/$DEPLOY_DIRECTORY\" || exit 1
           $remote_script"
-          # SSH принимает команду строкой, поэтому экранируем одинарные кавычки.
-          remote_command="bash -c '${remote_script//\'/\'\\\'\'}'"
+          remote_command=$(printf '%s' "$remote_script" |
+            python3 -c 'import shlex, sys; print("bash -c " + shlex.quote(sys.stdin.read()))')
 
           tar -cf - -C "$transfer" compose.yaml image.txt registry_user registry_token |
             ssh -T -i "$transfer/deploy_key" -l "$DEPLOY_USER" \

@@ -1,43 +1,38 @@
-"""Проверка API конкурса: квота, список моделей, чат, вызов инструментов, синтез и распознавание речи.
-Запуск: python check_api.py   (ключ берётся из файла .env, переменная TEAM_KEY)
-"""
-import os
+"""Проверка API конкурса GigaChat с ключом TEAM_KEY из .env."""
 
 import httpx
 from dotenv import load_dotenv
 from openai import OpenAI
 
-load_dotenv()
-BASE_URL = "https://contest.ctai.dev/v1"
-KEY = os.environ["TEAM_KEY"]
-client = OpenAI(base_url=BASE_URL, api_key=KEY)
+from .backends import GIGACHAT_ASR_MODEL, GIGACHAT_BASE_URL, gigachat_model, require_env
 
 
-def step(title, fn):
+def step(title, fn, *args):
     print(f"\n=== {title}")
     try:
-        fn()
+        fn(*args)
     except Exception as e:
         print(f"  ОШИБКА: {e}")
 
 
-def usage():
-    r = httpx.get(f"{BASE_URL}/usage", headers={"Authorization": f"Bearer {KEY}"}, timeout=30)
+def usage(key):
+    r = httpx.get(
+        f"{GIGACHAT_BASE_URL}/usage",
+        headers={"Authorization": f"Bearer {key}"},
+        timeout=30,
+    )
     print("  ", r.json())
 
 
-chat_models = []
-
-
-def models():
+def models(client, chat_models):
     for m in client.models.list().data:
         print("  ", m.id)
         if not any(x in m.id for x in ("Embeddings", "ASR", "SaluteSpeech")):
             chat_models.append(m.id)
 
 
-def chat():
-    model = os.getenv("MODEL", "ai-sage/GigaChat3-10B-A1.8B")
+def chat(client):
+    model = gigachat_model()
     r = client.chat.completions.create(
         model=model,
         messages=[{"role": "user", "content": "Привет! Ответь одним предложением, кто ты."}],
@@ -63,7 +58,7 @@ TOOLS = [{
 }]
 
 
-def tools():
+def tools(client, chat_models):
     # Проверяем каждую чат-модель: умеет ли она сама вызывать инструменты
     for model in chat_models:
         try:
@@ -83,7 +78,7 @@ def tools():
             print(f"  ОШИБКА {model}: {e}")
 
 
-def tts():
+def tts(client):
     with client.audio.speech.with_streaming_response.create(
         model="GigaChat/SaluteSpeech",
         voice="Bab-Freespeech",
@@ -94,16 +89,29 @@ def tts():
     print("  Сохранено в speech.wav")
 
 
-def stt():
+def stt(client):
     with open("speech.wav", "rb") as f:
-        r = client.audio.transcriptions.create(model="GigaChat/GigaASR", file=f)
+        r = client.audio.transcriptions.create(model=GIGACHAT_ASR_MODEL, file=f)
     print(f"  Распознано: {r.text}")
 
 
-step("1. Квота (/usage)", usage)
-step("2. Доступные модели", models)
-step("3. Обычный запрос к модели", chat)
-step("4. Вызов инструментов (tools) по всем чат-моделям", tools)
-step("5. Синтез речи (SaluteSpeech)", tts)
-step("6. Распознавание речи (GigaASR) того же файла", stt)
-step("7. Квота после проверки", usage)
+def main() -> None:
+    load_dotenv(".env")
+    try:
+        key = require_env("TEAM_KEY")
+    except ValueError as error:
+        raise SystemExit(str(error)) from None
+
+    chat_models = []
+    with OpenAI(base_url=GIGACHAT_BASE_URL, api_key=key) as client:
+        step("1. Квота (/usage)", usage, key)
+        step("2. Доступные модели", models, client, chat_models)
+        step("3. Обычный запрос к модели", chat, client)
+        step("4. Вызов инструментов (tools) по всем чат-моделям", tools, client, chat_models)
+        step("5. Синтез речи (SaluteSpeech)", tts, client)
+        step("6. Распознавание речи (GigaASR) того же файла", stt, client)
+        step("7. Квота после проверки", usage, key)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,5 +1,8 @@
 # Секреты
 .env
+.env.*
+!.env.example
+.deploy.*
 
 # Python
 .venv/

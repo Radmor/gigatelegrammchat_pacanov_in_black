@@ -2,68 +2,332 @@ name: Проверка и деплой
 
 on:
   push:
-    branches: [main]
+    branches: [main, dev]
   pull_request:
-  workflow_dispatch:   # ручной запуск: вкладка Actions → «Проверка и деплой» → Run workflow
+  workflow_dispatch:
+    inputs:
+      dev_run_id:
+        description: ID релиза для ручного деплоя из main (по умолчанию последний успешный)
+        required: false
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   check:
-    name: Проверка кода
+    name: Проверка кода и Docker-образа
+    if: github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v6
-
-      - uses: actions/setup-python@v6
         with:
-          python-version: "3.14"
-          cache: pip
+          persist-credentials: false
 
-      - name: Установка зависимостей
-        run: pip install -r requirements.txt ruff
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: "0.13.5"
 
       - name: Поиск ошибок (ruff)
-        run: ruff check --select E9,F63,F7,F82 --output-format=github .
+        run: uvx ruff check --select E9,F63,F7,F82 --output-format=github .
 
-      - name: Компиляция всех файлов
-        run: python -m compileall -q .
+      - name: Сборка Docker-образа
+        run: docker build --tag gigabot:ci .
 
-      - name: Импорт бота без запуска
-        env:
-          TEAM_KEY: dummy
-          BOT_TOKEN: "123456:dummy"
-        run: python -c "import bot; print('bot.py импортируется без ошибок')"
+      - name: Компиляция пакета и импорт бота в контейнере
+        run: |
+          docker run --rm --network none --user 0 gigabot:ci \
+            python -m compileall -q /app/.venv/lib/python3.14/site-packages/gigatelegrammchat_pacanov_in_black
+          docker run --rm --network none gigabot:ci \
+            python -c 'import gigatelegrammchat_pacanov_in_black.bot'
 
       - name: Тесты (если есть папка tests)
         run: |
           if [ -d tests ]; then
-            pip install pytest pytest-asyncio
-            pytest -q
+            uv run --locked --with pytest --with pytest-asyncio pytest -q
           else
-            echo "Папки tests пока нет, пропускаю"
+            echo 'Папки tests пока нет, пропускаю'
           fi
 
-  deploy:
-    name: Деплой на сервер
+  publish:
+    name: Публикация образа dev
     needs: check
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
     runs-on: ubuntu-latest
-    concurrency:
-      group: deploy
-      cancel-in-progress: false
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image: ${{ steps.image.outputs.name }}
+      digest: ${{ steps.build.outputs.digest }}
     steps:
-      - name: Обновить бота на сервере и проверить запуск
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Имя образа
+        id: image
+        run: echo "name=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-qemu-action@v4
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: Сборка и публикация образа
+        id: build
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: |
+            ${{ steps.image.outputs.name }}:dev
+            ${{ steps.image.outputs.name }}:sha-${{ github.sha }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+
+  select_release:
+    name: Выбор релиза для main
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+    outputs:
+      run_id: ${{ steps.source.outputs.run_id }}
+    steps:
+      - name: Поиск успешно развёрнутого образа для main
+        id: source
         env:
-          SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
-          HOST: ${{ secrets.DEPLOY_HOST }}
-          KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+          GH_TOKEN: ${{ github.token }}
+          DEV_RUN_ID: ${{ inputs.dev_run_id }}
         run: |
-          if [ -z "$SSH_KEY" ] || [ -z "$HOST" ] || [ -z "$KNOWN_HOSTS" ]; then
-            echo "::warning::Секреты DEPLOY_SSH_KEY, DEPLOY_HOST или DEPLOY_KNOWN_HOSTS не заданы, деплой пропущен"
-            exit 0
+          workflow="repos/$GITHUB_REPOSITORY/actions/workflows/deploy.yml"
+          workflow_id=$(gh api "$workflow" --jq .id)
+          run_id=$DEV_RUN_ID
+          if [[ -z "$run_id" ]]; then
+            run_id=$(gh api --method GET "$workflow/runs" \
+              -f branch=dev -f event=push -f status=success -f per_page=1 \
+              --jq '.workflow_runs[0].id // empty')
           fi
-          mkdir -p ~/.ssh
-          printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key
-          chmod 600 ~/.ssh/deploy_key
-          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
-          # На сервере этот ключ может только запустить deploy/update.sh (command= в authorized_keys)
-          ssh -T -o BatchMode=yes -i ~/.ssh/deploy_key root@"$HOST"
+          if [[ ! "$run_id" =~ ^[0-9]+$ ]]; then
+            echo '::error::Укажите ID успешного запуска на dev или дождитесь первого успешного деплоя dev.'
+            exit 1
+          fi
+          if ! gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id" | jq -e \
+            --argjson workflow "$workflow_id" --arg repository "$GITHUB_REPOSITORY" \
+            '.workflow_id == $workflow and .head_repository.full_name == $repository and
+             .head_branch == "dev" and .event == "push" and .conclusion == "success"' >/dev/null; then
+            echo '::error::Указанный запуск должен быть успешным push-деплоем ветки dev этого workflow.'
+            exit 1
+          fi
+          echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
+
+  deploy_dev:
+    name: Деплой из dev
+    needs: publish
+    if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: development
+    permissions:
+      contents: read
+      packages: read
+    env:
+      DEPLOY_DIRECTORY: gigabot-dev
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Подготовка образа из текущей сборки
+        env:
+          IMAGE: ${{ needs.publish.outputs.image }}
+          DIGEST: ${{ needs.publish.outputs.digest }}
+        run: |
+          mkdir release
+          printf '%s@%s\n' "$IMAGE" "$DIGEST" > release/image.txt
+
+      - &deploy_over_ssh
+        name: Запустить Docker-деплой по SSH
+        shell: bash
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+          DEPLOY_USER: ${{ vars.DEPLOY_USER }}
+          GHCR_USER: ${{ github.actor }}
+          GHCR_TOKEN: ${{ github.token }}
+          BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          TEAM_KEY: ${{ secrets.TEAM_KEY }}
+          LLM_PROVIDER: ${{ vars.LLM_PROVIDER }}
+          OPENROUTER_MODEL: ${{ vars.OPENROUTER_MODEL }}
+          OPENROUTER_TRANSCRIPTION_MODEL: ${{ vars.OPENROUTER_TRANSCRIPTION_MODEL }}
+          GIGACHAT_MODEL: ${{ vars.GIGACHAT_MODEL }}
+        run: |
+          for name in DEPLOY_SSH_KEY DEPLOY_HOST DEPLOY_KNOWN_HOSTS DEPLOY_USER; do
+            if [[ -z "${!name}" ]]; then
+              echo "::error::Задайте $name в настройках окружения GitHub."
+              exit 1
+            fi
+          done
+          image=$(cat release/image.txt)
+          repository="ghcr.io/${GITHUB_REPOSITORY,,}"
+          if [[ "$image" != "$repository"@sha256:* || ! "${image#"$repository"@sha256:}" =~ ^[0-9a-f]{64}$ ]]; then
+            echo '::error::Артефакт не содержит допустимый digest образа проекта.'
+            exit 1
+          fi
+
+          umask 077
+          transfer=$(mktemp -d)
+          trap 'rm -rf -- "$transfer"' EXIT
+          python3 - "$transfer/.env" <<'PY'
+          import json
+          import os
+          import sys
+          from pathlib import Path
+
+          provider = os.environ["LLM_PROVIDER"].strip().lower() or "openrouter"
+          providers = {
+              "openrouter": ("OPENROUTER_API_KEY", ("OPENROUTER_MODEL", "OPENROUTER_TRANSCRIPTION_MODEL")),
+              "gigachat": ("TEAM_KEY", ("GIGACHAT_MODEL",)),
+          }
+          if provider not in providers:
+              sys.exit("::error::LLM_PROVIDER должен быть openrouter или gigachat.")
+
+          key, models = providers[provider]
+          values = {"LLM_PROVIDER": provider}
+          for name in ("BOT_TOKEN", key, *models):
+              value = os.environ[name]
+              if any(ord(char) < 32 for char in value):
+                  sys.exit(f"::error::{name} должен содержать одну строку без управляющих символов.")
+              if value.strip():
+                  values[name] = value
+              elif name in ("BOT_TOKEN", key):
+                  sys.exit(f"::error::Добавьте секрет {name} в настройки окружения GitHub.")
+
+          Path(sys.argv[1]).write_text(
+              "".join(f"{name}={json.dumps(value.replace('$', '$$'), ensure_ascii=False)}\n"
+                      for name, value in values.items()),
+              encoding="utf-8",
+          )
+          PY
+          printf '%s\n' "$DEPLOY_SSH_KEY" > "$transfer/deploy_key"
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > "$transfer/known_hosts"
+          printf '%s\n' "$GHCR_USER" > "$transfer/registry_user"
+          printf '%s\n' "$GHCR_TOKEN" > "$transfer/registry_token"
+          cp release/image.txt compose.yaml "$transfer/"
+
+          remote_script=$(cat <<'REMOTE'
+          set -euo pipefail
+          umask 077
+          exec 9>.deploy.lock
+          flock 9
+          stage=$(mktemp -d .deploy.XXXXXX)
+          trap 'rm -rf -- "$stage"' EXIT
+          tar -xf - -C "$stage" -- compose.yaml .env image.txt registry_user registry_token
+          chmod 600 "$stage/.env"
+
+          image=$(cat "$stage/image.txt")
+          printf 'GIGABOT_IMAGE=%s\n' "$image" > "$stage/.env.image"
+          mkdir "$stage/docker"
+          printf '{"auths":{"ghcr.io":{}}}\n' > "$stage/docker/config.json"
+          docker --config "$stage/docker" login ghcr.io \
+            --username "$(cat "$stage/registry_user")" --password-stdin < "$stage/registry_token"
+          docker --config "$stage/docker" pull "$image"
+          rm -r -- "$stage/docker" "$stage/registry_token"
+
+          unset GIGABOT_IMAGE GIGABOT_ENV_FILE
+          compose() {
+            GIGABOT_ENV_FILE="$PWD/$stage/.env" docker compose --project-directory "$PWD" --env-file "$stage/.env" \
+              --env-file "$stage/.env.image" -f "$stage/compose.yaml" "$@"
+          }
+          restore_previous() {
+            if [ -s compose.yaml ] && [ -s .env.image ] && [ -s .env ]; then
+              echo 'Возвращаю предыдущий образ.' >&2
+              docker compose --env-file .env --env-file .env.image -f compose.yaml \
+                up -d --no-build --pull never --wait --wait-timeout 30 gigabot
+            else
+              compose stop gigabot
+            fi
+          }
+          if ! compose up -d --no-build --pull never --force-recreate --wait --wait-timeout 30 gigabot; then
+            echo 'Контейнер не запустился. Проверьте логи на сервере.' >&2
+            restore_previous
+            exit 1
+          fi
+          attempt=0
+          while [ "$attempt" -lt 30 ]; do
+            if compose logs --no-color gigabot 2>&1 | grep -F 'Run polling for bot' >/dev/null; then
+              compose ps
+              mv -fT -- "$stage/compose.yaml" compose.yaml
+              mv -fT -- "$stage/.env" .env
+              mv -fT -- "$stage/.env.image" .env.image
+              exit 0
+            fi
+            attempt=$((attempt + 1))
+            sleep 1
+          done
+          echo 'Бот не начал опрос Telegram. Проверьте логи на сервере.' >&2
+          restore_previous
+          exit 1
+          REMOTE
+          )
+          remote_script="umask 077
+          mkdir -p -- \"\$HOME/$DEPLOY_DIRECTORY\" && cd \"\$HOME/$DEPLOY_DIRECTORY\" || exit 1
+          $remote_script"
+          remote_command=$(printf '%s' "$remote_script" |
+            python3 -c 'import shlex, sys; print("bash -c " + shlex.quote(sys.stdin.read()))')
+
+          tar -cf - -C "$transfer" compose.yaml .env image.txt registry_user registry_token |
+            ssh -T -i "$transfer/deploy_key" -l "$DEPLOY_USER" \
+              -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=15 \
+              -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null \
+              -o "UserKnownHostsFile=$transfer/known_hosts" -- "$DEPLOY_HOST" \
+              "$remote_command"
+
+      - name: Сохранить успешно развёрнутую версию dev
+        uses: actions/upload-artifact@v7
+        with:
+          name: dev-release
+          path: release/image.txt
+          if-no-files-found: error
+          overwrite: true
+
+  deploy_main:
+    name: Ручной деплой из main
+    needs: select_release
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: production
+    permissions:
+      actions: read
+      contents: read
+      packages: read
+    env:
+      DEPLOY_DIRECTORY: gigabot
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Скачать выбранный релиз
+        uses: actions/download-artifact@v8
+        with:
+          name: dev-release
+          path: release
+          github-token: ${{ github.token }}
+          run-id: ${{ needs.select_release.outputs.run_id }}
+
+      - *deploy_over_ssh

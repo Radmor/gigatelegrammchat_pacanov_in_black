@@ -134,11 +134,11 @@ Telegram передаёт сообщения обработчикам aiogram. �
 
 ## Секреты и безопасность
 
-Файл `.env` хранится локально или на сервере приложения и исключён из Git и контекста сборки образа. Перед коммитом проверьте `git status`. При утечке токена Telegram перевыпустите его командой `/revoke` в @BotFather.
+Для локального запуска заполните `.env` по шаблону `.env.example`. На сервере этот файл создаёт workflow. `.env` исключён из Git и контекста сборки образа. Перед коммитом проверьте `git status`. При утечке токена Telegram перевыпустите его командой `/revoke` в @BotFather.
 
 ### Секреты GitHub Actions
 
-Для SSH-деплоя добавьте секреты через **Settings → Environments → нужное окружение → Environment secrets**. Имя SSH-пользователя добавьте в **Environment variables**. [Документация GitHub Environments](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments).
+В GitHub откройте **Settings → Environments** и выберите окружение, указанное в задании деплоя. Значения с типом «Секрет» добавьте через **Environment secrets → Add secret**, остальные через **Environment variables → Add variable**. [Документация GitHub Environments](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments).
 
 | Настройка | Тип | Значение |
 | --- | --- | --- |
@@ -146,6 +146,12 @@ Telegram передаёт сообщения обработчикам aiogram. �
 | `DEPLOY_SSH_KEY` | Секрет | Полное содержимое приватного SSH-ключа |
 | `DEPLOY_KNOWN_HOSTS` | Секрет | Проверенная строка `known_hosts` для сервера |
 | `DEPLOY_USER` | Переменная | SSH-пользователь с доступом к Docker и Compose |
+| `BOT_TOKEN` | Секрет | Токен от @BotFather. Для каждого одновременно работающего бота нужен свой токен |
+| `OPENROUTER_API_KEY` | Секрет | Ключ API при `LLM_PROVIDER=openrouter` |
+| `TEAM_KEY` | Секрет | Ключ команды конкурса при `LLM_PROVIDER=gigachat` |
+| `LLM_PROVIDER` | Переменная | `openrouter` по умолчанию или `gigachat` |
+| `OPENROUTER_MODEL`, `OPENROUTER_TRANSCRIPTION_MODEL` | Переменные | Необязательные модели OpenRouter для чата и распознавания речи |
+| `GIGACHAT_MODEL` | Переменная | Необязательная чат-модель GigaChat |
 
 Если ключ для деплоя ещё не создан, сгенерируйте пару на рабочем компьютере.
 
@@ -158,4 +164,10 @@ ssh-keygen -t ed25519 -f ~/.ssh/gigabot_actions -C gigabot-actions -N ''
 
 Для `DEPLOY_KNOWN_HOSTS` возьмите публичный ключ сервера через доверенную консоль, например из `/etc/ssh/ssh_host_ed25519_key.pub`. Запись должна иметь вид `HOST ssh-ed25519 ПУБЛИЧНЫЙ_КЛЮЧ_СЕРВЕРА`, где `HOST` совпадает с `DEPLOY_HOST`.
 
-Токен Telegram и ключ бэкенда задаются в серверном `.env`. Из его каталога можно проверить контейнер командой `docker compose --env-file .env --env-file .env.image -f compose.yaml ps -a` после первого успешного деплоя.
+При деплое GitHub Actions формирует `.env` из токена Telegram, ключа выбранного бэкенда и его настроек. Файл передаётся по SSH и сохраняется на сервере с правами `600` после успешного запуска. Чтобы сменить токен, ключ или модель, обновите значение в GitHub и запустите новый деплой. Значения, добавленные вручную в серверный `.env`, будут заменены при следующем успешном деплое.
+
+После первого успешного деплоя состояние контейнера можно проверить из каталога приложения.
+
+```sh
+docker compose --env-file .env --env-file .env.image -f compose.yaml ps -a
+```

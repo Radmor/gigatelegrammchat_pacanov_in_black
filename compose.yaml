@@ -1,6 +1,6 @@
 services:
   gigabot:
     image: ${GIGABOT_IMAGE:-gigabot:local}
-    env_file: .env
+    env_file: ${GIGABOT_ENV_FILE:-.env}
     init: true
     restart: unless-stopped

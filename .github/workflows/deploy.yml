@@ -167,6 +167,13 @@ jobs:
           DEPLOY_USER: ${{ vars.DEPLOY_USER }}
           GHCR_USER: ${{ github.actor }}
           GHCR_TOKEN: ${{ github.token }}
+          BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          TEAM_KEY: ${{ secrets.TEAM_KEY }}
+          LLM_PROVIDER: ${{ vars.LLM_PROVIDER }}
+          OPENROUTER_MODEL: ${{ vars.OPENROUTER_MODEL }}
+          OPENROUTER_TRANSCRIPTION_MODEL: ${{ vars.OPENROUTER_TRANSCRIPTION_MODEL }}
+          GIGACHAT_MODEL: ${{ vars.GIGACHAT_MODEL }}
         run: |
           for name in DEPLOY_SSH_KEY DEPLOY_HOST DEPLOY_KNOWN_HOSTS DEPLOY_USER; do
             if [[ -z "${!name}" ]]; then
@@ -184,6 +191,37 @@ jobs:
           umask 077
           transfer=$(mktemp -d)
           trap 'rm -rf -- "$transfer"' EXIT
+          python3 - "$transfer/.env" <<'PY'
+          import json
+          import os
+          import sys
+          from pathlib import Path
+
+          provider = os.environ["LLM_PROVIDER"].strip().lower() or "openrouter"
+          providers = {
+              "openrouter": ("OPENROUTER_API_KEY", ("OPENROUTER_MODEL", "OPENROUTER_TRANSCRIPTION_MODEL")),
+              "gigachat": ("TEAM_KEY", ("GIGACHAT_MODEL",)),
+          }
+          if provider not in providers:
+              sys.exit("::error::LLM_PROVIDER должен быть openrouter или gigachat.")
+
+          key, models = providers[provider]
+          values = {"LLM_PROVIDER": provider}
+          for name in ("BOT_TOKEN", key, *models):
+              value = os.environ[name]
+              if any(ord(char) < 32 for char in value):
+                  sys.exit(f"::error::{name} должен содержать одну строку без управляющих символов.")
+              if value.strip():
+                  values[name] = value
+              elif name in ("BOT_TOKEN", key):
+                  sys.exit(f"::error::Добавьте секрет {name} в настройки окружения GitHub.")
+
+          Path(sys.argv[1]).write_text(
+              "".join(f"{name}={json.dumps(value.replace('$', '$$'), ensure_ascii=False)}\n"
+                      for name, value in values.items()),
+              encoding="utf-8",
+          )
+          PY
           printf '%s\n' "$DEPLOY_SSH_KEY" > "$transfer/deploy_key"
           printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > "$transfer/known_hosts"
           printf '%s\n' "$GHCR_USER" > "$transfer/registry_user"
@@ -193,15 +231,12 @@ jobs:
           remote_script=$(cat <<'REMOTE'
           set -euo pipefail
           umask 077
-          if [ ! -s .env ]; then
-            echo 'Подготовьте приватный .env в каталоге приложения на сервере.' >&2
-            exit 1
-          fi
           exec 9>.deploy.lock
           flock 9
           stage=$(mktemp -d .deploy.XXXXXX)
           trap 'rm -rf -- "$stage"' EXIT
-          tar -xf - -C "$stage" -- compose.yaml image.txt registry_user registry_token
+          tar -xf - -C "$stage" -- compose.yaml .env image.txt registry_user registry_token
+          chmod 600 "$stage/.env"
 
           image=$(cat "$stage/image.txt")
           printf 'GIGABOT_IMAGE=%s\n' "$image" > "$stage/.env.image"
@@ -212,13 +247,13 @@ jobs:
           docker --config "$stage/docker" pull "$image"
           rm -r -- "$stage/docker" "$stage/registry_token"
 
-          unset GIGABOT_IMAGE
+          unset GIGABOT_IMAGE GIGABOT_ENV_FILE
           compose() {
-            docker compose --project-directory "$PWD" --env-file .env \
+            GIGABOT_ENV_FILE="$PWD/$stage/.env" docker compose --project-directory "$PWD" --env-file "$stage/.env" \
               --env-file "$stage/.env.image" -f "$stage/compose.yaml" "$@"
           }
           restore_previous() {
-            if [ -s compose.yaml ] && [ -s .env.image ]; then
+            if [ -s compose.yaml ] && [ -s .env.image ] && [ -s .env ]; then
               echo 'Возвращаю предыдущий образ.' >&2
               docker compose --env-file .env --env-file .env.image -f compose.yaml \
                 up -d --no-build --pull never --wait --wait-timeout 30 gigabot
@@ -236,6 +271,7 @@ jobs:
             if compose logs --no-color gigabot 2>&1 | grep -F 'Run polling for bot' >/dev/null; then
               compose ps
               mv -fT -- "$stage/compose.yaml" compose.yaml
+              mv -fT -- "$stage/.env" .env
               mv -fT -- "$stage/.env.image" .env.image
               exit 0
             fi
@@ -247,12 +283,13 @@ jobs:
           exit 1
           REMOTE
           )
-          remote_script="cd \"\$HOME/$DEPLOY_DIRECTORY\" || exit 1
+          remote_script="umask 077
+          mkdir -p -- \"\$HOME/$DEPLOY_DIRECTORY\" && cd \"\$HOME/$DEPLOY_DIRECTORY\" || exit 1
           $remote_script"
           remote_command=$(printf '%s' "$remote_script" |
             python3 -c 'import shlex, sys; print("bash -c " + shlex.quote(sys.stdin.read()))')
 
-          tar -cf - -C "$transfer" compose.yaml image.txt registry_user registry_token |
+          tar -cf - -C "$transfer" compose.yaml .env image.txt registry_user registry_token |
             ssh -T -i "$transfer/deploy_key" -l "$DEPLOY_USER" \
               -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=15 \
               -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null \

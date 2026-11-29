@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       dev_run_id:
-        description: ID успешного запуска на dev (по умолчанию последний успешный)
+        description: ID релиза для ручного деплоя из main (по умолчанию последний успешный)
         required: false
         type: string
 
@@ -97,7 +97,7 @@ jobs:
             org.opencontainers.image.revision=${{ github.sha }}
 
   select_release:
-    name: Выбор версии dev для production
+    name: Выбор релиза для main
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
@@ -105,7 +105,7 @@ jobs:
     outputs:
       run_id: ${{ steps.source.outputs.run_id }}
     steps:
-      - name: Выбор успешного запуска dev
+      - name: Поиск успешно развёрнутого образа для main
         id: source
         env:
           GH_TOKEN: ${{ github.token }}
@@ -132,28 +132,24 @@ jobs:
           fi
           echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
 
-  deploy:
-    name: Деплой на сервер
-    needs: [publish, select_release]
-    if: |
-      !cancelled() && (
-        (github.event_name == 'push' && github.ref == 'refs/heads/dev' && needs.publish.result == 'success') ||
-        (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && needs.select_release.result == 'success')
-      )
+  deploy_dev:
+    name: Деплой из dev
+    needs: publish
+    if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    environment: ${{ github.event_name == 'workflow_dispatch' && 'production' || 'development' }}
+    environment: development
     permissions:
-      actions: read
       contents: read
       packages: read
+    env:
+      DEPLOY_DIRECTORY: gigabot-dev
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
 
-      - name: Подготовка версии dev
-        if: github.event_name == 'push'
+      - name: Подготовка образа из текущей сборки
         env:
           IMAGE: ${{ needs.publish.outputs.image }}
           DIGEST: ${{ needs.publish.outputs.digest }}
@@ -161,23 +157,14 @@ jobs:
           mkdir release
           printf '%s@%s\n' "$IMAGE" "$DIGEST" > release/image.txt
 
-      - name: Скачать версию из dev
-        if: github.event_name == 'workflow_dispatch'
-        uses: actions/download-artifact@v8
-        with:
-          name: dev-release
-          path: release
-          github-token: ${{ github.token }}
-          run-id: ${{ needs.select_release.outputs.run_id }}
-
-      - name: Запустить Docker-деплой по SSH
+      - &deploy_over_ssh
+        name: Запустить Docker-деплой по SSH
         shell: bash
         env:
           DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
           DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
           DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
           DEPLOY_USER: ${{ vars.DEPLOY_USER }}
-          DEPLOY_DIRECTORY: ${{ github.event_name == 'workflow_dispatch' && 'gigabot' || 'gigabot-dev' }}
           GHCR_USER: ${{ github.actor }}
           GHCR_TOKEN: ${{ github.token }}
         run: |
@@ -273,10 +260,37 @@ jobs:
               "$remote_command"
 
       - name: Сохранить успешно развёрнутую версию dev
-        if: github.event_name == 'push'
         uses: actions/upload-artifact@v7
         with:
           name: dev-release
           path: release/image.txt
           if-no-files-found: error
           overwrite: true
+
+  deploy_main:
+    name: Ручной деплой из main
+    needs: select_release
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: production
+    permissions:
+      actions: read
+      contents: read
+      packages: read
+    env:
+      DEPLOY_DIRECTORY: gigabot
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Скачать выбранный релиз
+        uses: actions/download-artifact@v8
+        with:
+          name: dev-release
+          path: release
+          github-token: ${{ github.token }}
+          run-id: ${{ needs.select_release.outputs.run_id }}
+
+      - *deploy_over_ssh
